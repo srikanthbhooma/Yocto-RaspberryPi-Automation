@@ -1,0 +1,27 @@
+name: Yocto Environment Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  environment-check:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Check Operating System
+        run: cat /etc/os-release
+
+      - name: Check CPU
+        run: nproc
+
+      - name: Check RAM
+        run: free -h
+
+      - name: Check Disk Space
+        run: df -h
+
+      - name: Check Python
+        run: python3 --version
+
+      - name: Check Git
+        run: git --version
