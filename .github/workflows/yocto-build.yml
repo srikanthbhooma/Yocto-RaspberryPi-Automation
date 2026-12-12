@@ -57,3 +57,52 @@ jobs:
           df -h /
 
           echo "Environment setup completed"
+
+                - name: Clone Poky Repository
+        run: |
+          mkdir -p "$HOME/yocto_rpi"
+          cd "$HOME/yocto_rpi"
+
+          git clone --depth 1 -b scarthgap \
+            https://git.yoctoproject.org/poky
+
+      - name: Clone Raspberry Pi BSP Layer
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          git clone --depth 1 -b scarthgap \
+            https://git.yoctoproject.org/meta-raspberrypi
+
+      - name: Clone OpenEmbedded Layers
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          git clone --depth 1 -b scarthgap \
+            https://git.openembedded.org/meta-openembedded
+
+      - name: Verify Downloaded Sources
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          echo "===== Directory Structure ====="
+          ls -lh
+
+          echo "===== Poky Branch and Commit ====="
+          git branch --show-current
+          git rev-parse HEAD
+
+          echo "===== Raspberry Pi Branch and Commit ====="
+          git -C meta-raspberrypi branch --show-current
+          git -C meta-raspberrypi rev-parse HEAD
+
+          echo "===== OpenEmbedded Branch and Commit ====="
+          git -C meta-openembedded branch --show-current
+          git -C meta-openembedded rev-parse HEAD
+
+          echo "===== Source Code Size ====="
+          du -sh "$HOME/yocto_rpi"
+
+          echo "===== Available Disk Space ====="
+          df -h /
+
+          echo "Source download completed successfully"
