@@ -1,0 +1,59 @@
+name: Yocto Raspberry Pi Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  yocto-build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Check Initial Disk Space
+        run: df -h /
+
+      - name: Optimize Disk Space
+        run: |
+          echo "Removing unnecessary software"
+
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/.ghcup
+
+          sudo apt-get clean
+
+          echo "Disk space after cleanup"
+          df -h /
+
+      - name: Install Yocto Dependencies
+        run: |
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            gawk wget git diffstat unzip texinfo \
+            gcc build-essential chrpath socat cpio \
+            python3 python3-pip python3-pexpect \
+            xz-utils debianutils iputils-ping \
+            python3-git python3-jinja2 python3-subunit \
+            zstd liblz4-tool file locales libacl1 lz4
+
+          sudo locale-gen en_US.UTF-8
+
+      - name: Verify Build Environment
+        run: |
+          echo "===== GCC ====="
+          gcc --version
+
+          echo "===== Python ====="
+          python3 --version
+
+          echo "===== Make ====="
+          make --version
+
+          echo "===== Locale ====="
+          locale -a
+
+          echo "===== Final Disk Space ====="
+          df -h /
+
+          echo "Environment setup completed"
