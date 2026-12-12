@@ -21,8 +21,6 @@ jobs:
           sudo rm -rf /usr/local/.ghcup
 
           sudo apt-get clean
-
-          echo "Disk space after cleanup"
           df -h /
 
       - name: Install Yocto Dependencies
@@ -41,19 +39,10 @@ jobs:
 
       - name: Verify Build Environment
         run: |
-          echo "===== GCC ====="
           gcc --version
-
-          echo "===== Python ====="
           python3 --version
-
-          echo "===== Make ====="
           make --version
-
-          echo "===== Locale ====="
           locale -a
-
-          echo "===== Final Disk Space ====="
           df -h /
 
           echo "Environment setup completed"
@@ -84,25 +73,96 @@ jobs:
         run: |
           cd "$HOME/yocto_rpi/poky"
 
-          echo "===== Directory Structure ====="
           ls -lh
 
-          echo "===== Poky Branch and Commit ====="
+          echo "===== Poky ====="
           git branch --show-current
           git rev-parse HEAD
 
-          echo "===== Raspberry Pi Branch and Commit ====="
+          echo "===== Raspberry Pi ====="
           git -C meta-raspberrypi branch --show-current
           git -C meta-raspberrypi rev-parse HEAD
 
-          echo "===== OpenEmbedded Branch and Commit ====="
+          echo "===== OpenEmbedded ====="
           git -C meta-openembedded branch --show-current
           git -C meta-openembedded rev-parse HEAD
 
-          echo "===== Source Code Size ====="
           du -sh "$HOME/yocto_rpi"
+          df -h /
+
+          echo "Source download completed successfully"
+
+      - name: Initialize Yocto Build Environment
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          source oe-init-build-env build
+
+          echo "===== Build Directory ====="
+          pwd
+
+          echo "===== Configuration Files ====="
+          ls -lh conf/
+
+          bitbake --version
+
+      - name: Configure Yocto Layers
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          source oe-init-build-env build
+
+          bitbake-layers add-layer ../meta-raspberrypi
+          bitbake-layers add-layer ../meta-openembedded/meta-oe
+          bitbake-layers add-layer ../meta-openembedded/meta-python
+          bitbake-layers add-layer ../meta-openembedded/meta-multimedia
+          bitbake-layers add-layer ../meta-openembedded/meta-networking
+
+          echo "===== Active Layers ====="
+          bitbake-layers show-layers
+
+          echo "===== bblayers.conf ====="
+          cat conf/bblayers.conf
+
+      - name: Configure Raspberry Pi 4
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          source oe-init-build-env build
+
+          cat >> conf/local.conf <<'EOF'
+
+          # Automated Raspberry Pi Configuration
+          MACHINE = "raspberrypi4"
+          DISTRO = "poky"
+
+          ENABLE_UART = "1"
+
+          EXTRA_IMAGE_FEATURES += "debug-tweaks ssh-server-openssh"
+
+          IMAGE_FSTYPES = "wic.bz2 wic.bmap"
+
+          BB_NUMBER_THREADS = "4"
+          PARALLEL_MAKE = "-j 4"
+
+          EOF
+
+          echo "===== local.conf ====="
+          cat conf/local.conf
+
+      - name: Validate Yocto Configuration
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          source oe-init-build-env build
+
+          echo "===== BitBake Recipe Parsing ====="
+          bitbake -p
+
+          echo "===== Image Build Dry Run ====="
+          bitbake -n core-image-base
 
           echo "===== Available Disk Space ====="
           df -h /
 
-          echo "Source download completed successfully"
+          echo "Yocto configuration completed successfully"
