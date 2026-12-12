@@ -2,10 +2,16 @@ name: Yocto Raspberry Pi Build
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_firmware:
+        description: "Upload firmware after reviewing redistribution licenses"
+        type: boolean
+        default: false
 
 jobs:
   yocto-build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
 
     steps:
       - name: Check Initial Disk Space
@@ -33,7 +39,8 @@ jobs:
             python3 python3-pip python3-pexpect \
             xz-utils debianutils iputils-ping \
             python3-git python3-jinja2 python3-subunit \
-            zstd liblz4-tool file locales libacl1 lz4
+            zstd liblz4-tool file locales libacl1 lz4 \
+            bzip2
 
           sudo locale-gen en_US.UTF-8
 
@@ -73,8 +80,6 @@ jobs:
         run: |
           cd "$HOME/yocto_rpi/poky"
 
-          ls -lh
-
           echo "===== Poky ====="
           git branch --show-current
           git rev-parse HEAD
@@ -90,20 +95,14 @@ jobs:
           du -sh "$HOME/yocto_rpi"
           df -h /
 
-          echo "Source download completed successfully"
-
       - name: Initialize Yocto Build Environment
         run: |
           cd "$HOME/yocto_rpi/poky"
 
           source oe-init-build-env build
 
-          echo "===== Build Directory ====="
           pwd
-
-          echo "===== Configuration Files ====="
           ls -lh conf/
-
           bitbake --version
 
       - name: Configure Yocto Layers
@@ -118,10 +117,7 @@ jobs:
           bitbake-layers add-layer ../meta-openembedded/meta-multimedia
           bitbake-layers add-layer ../meta-openembedded/meta-networking
 
-          echo "===== Active Layers ====="
           bitbake-layers show-layers
-
-          echo "===== bblayers.conf ====="
           cat conf/bblayers.conf
 
       - name: Configure Raspberry Pi 4
@@ -133,6 +129,7 @@ jobs:
           cat >> conf/local.conf <<'EOF'
 
           # Automated Raspberry Pi Configuration
+
           MACHINE = "raspberrypi4"
           DISTRO = "poky"
 
@@ -145,12 +142,13 @@ jobs:
           BB_NUMBER_THREADS = "4"
           PARALLEL_MAKE = "-j 4"
 
-          # Accept Raspberry Pi wireless firmware license
           LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
+
+          # Reduce build disk usage
+          INHERIT += "rm_work"
 
           EOF
 
-          echo "===== local.conf ====="
           cat conf/local.conf
 
       - name: Validate Yocto Configuration
@@ -159,13 +157,80 @@ jobs:
 
           source oe-init-build-env build
 
-          echo "===== BitBake Recipe Parsing ====="
           bitbake -p
 
-          echo "===== Image Build Dry Run ====="
-          bitbake -n core-image-base
+          echo "Configuration parsing completed"
 
-          echo "===== Available Disk Space ====="
+      - name: Build Raspberry Pi Linux Image
+        shell: bash
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+
+          source oe-init-build-env build
+
+          echo "===== Starting Yocto Build ====="
+          date
           df -h /
 
-          echo "Yocto configuration completed successfully"
+          bitbake core-image-base 2>&1 | tee "$HOME/yocto-build.log"
+
+          echo "===== Yocto Build Completed ====="
+          date
+          df -h /
+
+      - name: Validate Generated Firmware
+        shell: bash
+        run: |
+          cd "$HOME/yocto_rpi/poky/build/tmp/deploy/images/raspberrypi4"
+
+          echo "===== Generated Images ====="
+          ls -lh
+
+          shopt -s nullglob
+
+          images=(core-image-base-*.wic.bz2)
+
+          if [ "${#images[@]}" -eq 0 ]; then
+            echo "ERROR: Firmware image not found"
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/firmware"
+
+          for image in "${images[@]}"; do
+            if [ -L "$image" ]; then
+              continue
+            fi
+
+            bmap="${image%.bz2}.bmap"
+
+            test -s "$image"
+            test -s "$bmap"
+
+            bzip2 -t "$image"
+
+            cp "$image" "$bmap" "$GITHUB_WORKSPACE/firmware/"
+          done
+
+          cd "$GITHUB_WORKSPACE/firmware"
+
+          sha256sum *.wic.bz2 *.wic.bmap > SHA256SUMS.txt
+
+          cat SHA256SUMS.txt
+          ls -lh
+
+          echo "Firmware validation completed successfully"
+
+      - name: Upload Raspberry Pi Firmware
+        if: ${{ inputs.upload_firmware }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaspberryPi4-Yocto-Image
+          path: firmware/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Final Disk Space Check
+        if: always()
+        run: df -h /
