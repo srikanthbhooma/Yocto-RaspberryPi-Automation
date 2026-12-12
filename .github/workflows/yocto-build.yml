@@ -58,7 +58,7 @@ jobs:
 
           echo "Environment setup completed"
 
-                - name: Clone Poky Repository
+      - name: Clone Poky Repository
         run: |
           mkdir -p "$HOME/yocto_rpi"
           cd "$HOME/yocto_rpi"
