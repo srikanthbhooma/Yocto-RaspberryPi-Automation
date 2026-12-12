@@ -145,6 +145,9 @@ jobs:
           BB_NUMBER_THREADS = "4"
           PARALLEL_MAKE = "-j 4"
 
+          # Accept Raspberry Pi wireless firmware license
+          LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
+
           EOF
 
           echo "===== local.conf ====="
