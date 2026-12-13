@@ -52,8 +52,6 @@ jobs:
           locale -a
           df -h /
 
-          echo "Environment setup completed"
-
       - name: Clone Poky Repository
         run: |
           mkdir -p "$HOME/yocto_rpi"
@@ -80,15 +78,12 @@ jobs:
         run: |
           cd "$HOME/yocto_rpi/poky"
 
-          echo "===== Poky ====="
           git branch --show-current
           git rev-parse HEAD
 
-          echo "===== Raspberry Pi ====="
           git -C meta-raspberrypi branch --show-current
           git -C meta-raspberrypi rev-parse HEAD
 
-          echo "===== OpenEmbedded ====="
           git -C meta-openembedded branch --show-current
           git -C meta-openembedded rev-parse HEAD
 
@@ -128,8 +123,7 @@ jobs:
 
           cat >> conf/local.conf <<'EOF'
 
-          # Automated Raspberry Pi Configuration
-
+          # Raspberry Pi Configuration
           MACHINE = "raspberrypi4"
           DISTRO = "poky"
 
@@ -144,8 +138,11 @@ jobs:
 
           LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
 
-          # Reduce build disk usage
           INHERIT += "rm_work"
+
+          # Cache Directory Configuration
+          DL_DIR = "${TOPDIR}/downloads"
+          SSTATE_DIR = "${TOPDIR}/sstate-cache"
 
           EOF
 
@@ -158,8 +155,6 @@ jobs:
           source oe-init-build-env build
 
           bitbake -p
-
-          echo "Configuration parsing completed"
 
       - name: Build Raspberry Pi Linux Image
         shell: bash
@@ -183,7 +178,6 @@ jobs:
         run: |
           cd "$HOME/yocto_rpi/poky/build/tmp/deploy/images/raspberrypi4"
 
-          echo "===== Generated Images ====="
           ls -lh
 
           shopt -s nullglob
@@ -220,6 +214,69 @@ jobs:
           ls -lh
 
           echo "Firmware validation completed successfully"
+
+      - name: Measure Yocto Cache Sizes
+        run: |
+          cd "$HOME/yocto_rpi/poky/build"
+
+          mkdir -p "$GITHUB_WORKSPACE/build-reports"
+
+          {
+            echo "===== Downloads Size ====="
+            du -sh downloads
+
+            echo "===== Sstate Cache Size ====="
+            du -sh sstate-cache
+
+            echo "===== Temporary Build Size ====="
+            du -sh tmp
+
+            echo "===== Cache Sizes in Bytes ====="
+            du -sb downloads sstate-cache
+
+            echo "===== Final Disk Space ====="
+            df -h /
+
+          } | tee "$GITHUB_WORKSPACE/build-reports/cache-size.txt"
+
+      - name: Collect Build Reports
+        run: |
+          POKY="$HOME/yocto_rpi/poky"
+          REPORT="$GITHUB_WORKSPACE/build-reports"
+
+          mkdir -p "$REPORT"
+
+          cp "$POKY/build/conf/local.conf" "$REPORT/"
+          cp "$POKY/build/conf/bblayers.conf" "$REPORT/"
+
+          cp "$GITHUB_WORKSPACE/firmware/SHA256SUMS.txt" "$REPORT/"
+
+          {
+            echo "===== Poky ====="
+            git -C "$POKY" rev-parse HEAD
+
+            echo "===== Raspberry Pi BSP ====="
+            git -C "$POKY/meta-raspberrypi" rev-parse HEAD
+
+            echo "===== OpenEmbedded ====="
+            git -C "$POKY/meta-openembedded" rev-parse HEAD
+
+          } > "$REPORT/source-versions.txt"
+
+          grep -E 'Sstate summary|Tasks Summary|^WARNING:|^Summary:' \
+            "$HOME/yocto-build.log" \
+            > "$REPORT/build-summary.txt"
+
+          echo "===== Collected Reports ====="
+          ls -lh "$REPORT"
+
+      - name: Upload Build Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yocto-Build-Reports
+          path: build-reports/
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Upload Raspberry Pi Firmware
         if: ${{ inputs.upload_firmware }}
