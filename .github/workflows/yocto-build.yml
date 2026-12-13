@@ -1,306 +1,88 @@
-name: Yocto Raspberry Pi Build
-
-on:
-  workflow_dispatch:
-    inputs:
-      upload_firmware:
-        description: "Upload firmware after reviewing redistribution licenses"
-        type: boolean
-        default: false
-
-jobs:
-  yocto-build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 360
-
-    steps:
-      - name: Check Initial Disk Space
-        run: df -h /
-
-      - name: Optimize Disk Space
-        run: |
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/.ghcup
-
-          sudo apt-get clean
-          df -h /
-
-      - name: Install Yocto Dependencies
-        run: |
-          sudo apt-get update
-
-          sudo apt-get install -y \
-            gawk wget git diffstat unzip texinfo \
-            gcc build-essential chrpath socat cpio \
-            python3 python3-pip python3-pexpect \
-            xz-utils debianutils iputils-ping \
-            python3-git python3-jinja2 python3-subunit \
-            zstd liblz4-tool file locales libacl1 lz4 \
-            bzip2 python3-websockets
-
-          sudo locale-gen en_US.UTF-8
-
-      - name: Verify Build Environment
-        run: |
-          gcc --version
-          python3 --version
-          make --version
-          locale -a
-
-          python3 -c "import websockets; print(websockets.__version__)"
-
-          df -h /
-
-      - name: Clone Poky Repository
-        run: |
-          mkdir -p "$HOME/yocto_rpi"
-          cd "$HOME/yocto_rpi"
-
-          git clone --depth 1 -b scarthgap \
-            https://git.yoctoproject.org/poky
-
-      - name: Clone Raspberry Pi BSP Layer
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          git clone --depth 1 -b scarthgap \
-            https://git.yoctoproject.org/meta-raspberrypi
-
-      - name: Clone OpenEmbedded Layers
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          git clone --depth 1 -b scarthgap \
-            https://git.openembedded.org/meta-openembedded
-
-      - name: Verify Downloaded Sources
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          git branch --show-current
-          git rev-parse HEAD
-
-          git -C meta-raspberrypi branch --show-current
-          git -C meta-raspberrypi rev-parse HEAD
-
-          git -C meta-openembedded branch --show-current
-          git -C meta-openembedded rev-parse HEAD
-
-          du -sh "$HOME/yocto_rpi"
-          df -h /
-
-      - name: Initialize Yocto Build Environment
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          source oe-init-build-env build
-
-          pwd
-          ls -lh conf/
-          bitbake --version
-
-      - name: Configure Yocto Layers
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          source oe-init-build-env build
-
-          bitbake-layers add-layer ../meta-raspberrypi
-          bitbake-layers add-layer ../meta-openembedded/meta-oe
-          bitbake-layers add-layer ../meta-openembedded/meta-python
-          bitbake-layers add-layer ../meta-openembedded/meta-multimedia
-          bitbake-layers add-layer ../meta-openembedded/meta-networking
-
-          bitbake-layers show-layers
-          cat conf/bblayers.conf
-
-      - name: Configure Raspberry Pi 4
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          source oe-init-build-env build
-
-          cat >> conf/local.conf <<'EOF'
-
-          # Raspberry Pi Configuration
-          MACHINE = "raspberrypi4"
-          DISTRO = "poky"
-
-          ENABLE_UART = "1"
-
-          EXTRA_IMAGE_FEATURES += "debug-tweaks ssh-server-openssh"
-
-          IMAGE_FSTYPES = "wic.bz2 wic.bmap"
-
-          BB_NUMBER_THREADS = "4"
-          PARALLEL_MAKE = "-j 4"
-
-          LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
-
-          INHERIT += "rm_work"
-
-          # Cache Directory Configuration
-          DL_DIR = "${TOPDIR}/downloads"
-          SSTATE_DIR = "${TOPDIR}/sstate-cache"
-
-          # Official Yocto Shared-State Mirror
-          SSTATE_MIRRORS = "file://.* https://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
-
-          # Hash Equivalence Configuration
-          BB_HASHSERVE = "auto"
-          BB_SIGNATURE_HANDLER = "OEEquivHash"
-          BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"
-
-          EOF
-
-          cat conf/local.conf
-
-      - name: Validate Yocto Configuration
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          source oe-init-build-env build
-
-          bitbake -p
-
-      - name: Build Raspberry Pi Linux Image
-        shell: bash
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-
-          source oe-init-build-env build
-
-          echo "===== Starting Yocto Build ====="
-          date
-          df -h /
-
-          START_TIME=$(date +%s)
-
-          bitbake core-image-base 2>&1 | tee "$HOME/yocto-build.log"
-
           END_TIME=$(date +%s)
-
           DURATION=$((END_TIME - START_TIME))
-
           mkdir -p "$GITHUB_WORKSPACE/build-reports"
-
           {
             echo "Build duration in seconds: $DURATION"
-
             printf "Build duration: %02dh %02dm %02ds\n" \
               "$((DURATION / 3600))" \
               "$((DURATION % 3600 / 60))" \
               "$((DURATION % 60))"
-
           } | tee "$GITHUB_WORKSPACE/build-reports/build-duration.txt"
-
           echo "===== Yocto Build Completed ====="
           date
           df -h /
 
       - name: Validate Generated Firmware
+        if: ${{ !inputs.validate_only }}
         shell: bash
         run: |
           cd "$HOME/yocto_rpi/poky/build/tmp/deploy/images/raspberrypi4"
-
           ls -lh
-
           shopt -s nullglob
-
           images=(core-image-base-*.wic.bz2)
-
           if [ "${#images[@]}" -eq 0 ]; then
             echo "ERROR: Firmware image not found"
             exit 1
           fi
-
           mkdir -p "$GITHUB_WORKSPACE/firmware"
-
           for image in "${images[@]}"; do
             if [ -L "$image" ]; then
               continue
             fi
-
             bmap="${image%.bz2}.bmap"
-
             test -s "$image"
             test -s "$bmap"
-
             bzip2 -t "$image"
-
             cp "$image" "$bmap" "$GITHUB_WORKSPACE/firmware/"
           done
-
           cd "$GITHUB_WORKSPACE/firmware"
-
           sha256sum *.wic.bz2 *.wic.bmap > SHA256SUMS.txt
-
           cat SHA256SUMS.txt
           ls -lh
-
           echo "Firmware validation completed successfully"
 
       - name: Measure Yocto Cache Sizes
+        if: ${{ !inputs.validate_only }}
         run: |
           cd "$HOME/yocto_rpi/poky/build"
-
           mkdir -p "$GITHUB_WORKSPACE/build-reports"
-
           {
             echo "===== Downloads Size ====="
             du -sh downloads
-
             echo "===== Sstate Cache Size ====="
             du -sh sstate-cache
-
             echo "===== Temporary Build Size ====="
             du -sh tmp
-
             echo "===== Cache Sizes in Bytes ====="
             du -sb downloads sstate-cache
-
             echo "===== Final Disk Space ====="
             df -h /
-
           } | tee "$GITHUB_WORKSPACE/build-reports/cache-size.txt"
 
       - name: Collect Build Reports
+        if: ${{ !inputs.validate_only }}
         run: |
           POKY="$HOME/yocto_rpi/poky"
           REPORT="$GITHUB_WORKSPACE/build-reports"
-
           mkdir -p "$REPORT"
-
           cp "$POKY/build/conf/local.conf" "$REPORT/"
           cp "$POKY/build/conf/bblayers.conf" "$REPORT/"
-
           cp "$GITHUB_WORKSPACE/firmware/SHA256SUMS.txt" "$REPORT/"
-
           {
             echo "===== Poky ====="
             git -C "$POKY" rev-parse HEAD
-
             echo "===== Raspberry Pi BSP ====="
             git -C "$POKY/meta-raspberrypi" rev-parse HEAD
-
             echo "===== OpenEmbedded ====="
             git -C "$POKY/meta-openembedded" rev-parse HEAD
-
           } > "$REPORT/source-versions.txt"
-
           grep -E 'Sstate summary|Tasks Summary|^WARNING:|^Summary:' \
-            "$HOME/yocto-build.log" \
-            > "$REPORT/build-summary.txt"
-
-          echo "===== Build Summary ====="
+            "$HOME/yocto-build.log" > "$REPORT/build-summary.txt"
           cat "$REPORT/build-summary.txt"
-
-          echo "===== Collected Reports ====="
           ls -lh "$REPORT"
 
       - name: Upload Build Reports
+        if: ${{ !inputs.validate_only }}
         uses: actions/upload-artifact@v7
         with:
           name: Yocto-Build-Reports
@@ -309,7 +91,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Raspberry Pi Firmware
-        if: ${{ inputs.upload_firmware }}
+        if: ${{ !inputs.validate_only && inputs.upload_firmware }}
         uses: actions/upload-artifact@v7
         with:
           name: RaspberryPi4-Yocto-Image
