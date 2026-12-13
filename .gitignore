@@ -1,0 +1,18 @@
+# Python temporary files
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Python virtual environment
+.venv/
+venv/
+
+# Generated firmware and reports
+/firmware/
+/build-reports/
+*.wic
+*.wic.bz2
+*.wic.bmap
+
+# Generated HTML test report
+/test-report.html
