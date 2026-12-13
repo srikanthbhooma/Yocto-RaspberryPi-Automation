@@ -1,0 +1,78 @@
+name: Python Automation Tests
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'automation/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'config/**'
+      - 'requirements.txt'
+      - '.github/workflows/automation-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  automation-tests:
+
+    runs-on: ubuntu-22.04
+
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      - name: Checkout Automation Repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Verify Python Environment
+        run: |
+          python --version
+          python -m pip --version
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+
+      - name: Verify Bash Script Syntax
+        run: |
+          for script in scripts/*.sh
+          do
+              bash -n "$script"
+              echo "PASS: $script"
+          done
+
+      - name: Verify Python Syntax
+        run: |
+          python -m compileall -q automation tests
+
+      - name: Execute Automated Tests
+        run: |
+          python -m pytest -v \
+              --html=test-report.html \
+              --self-contained-html
+
+      - name: Upload HTML Test Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Python-Automation-Test-Report
+          path: test-report.html
+          retention-days: 30
+          if-no-files-found: warn
