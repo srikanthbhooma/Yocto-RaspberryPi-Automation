@@ -19,8 +19,6 @@ jobs:
 
       - name: Optimize Disk Space
         run: |
-          echo "Removing unnecessary software"
-
           sudo rm -rf /usr/local/lib/android
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /opt/ghc
@@ -40,7 +38,7 @@ jobs:
             xz-utils debianutils iputils-ping \
             python3-git python3-jinja2 python3-subunit \
             zstd liblz4-tool file locales libacl1 lz4 \
-            bzip2
+            bzip2 python3-websockets
 
           sudo locale-gen en_US.UTF-8
 
@@ -50,6 +48,9 @@ jobs:
           python3 --version
           make --version
           locale -a
+
+          python3 -c "import websockets; print(websockets.__version__)"
+
           df -h /
 
       - name: Clone Poky Repository
@@ -144,6 +145,14 @@ jobs:
           DL_DIR = "${TOPDIR}/downloads"
           SSTATE_DIR = "${TOPDIR}/sstate-cache"
 
+          # Official Yocto Shared-State Mirror
+          SSTATE_MIRRORS = "file://.* https://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
+
+          # Hash Equivalence Configuration
+          BB_HASHSERVE = "auto"
+          BB_SIGNATURE_HANDLER = "OEEquivHash"
+          BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"
+
           EOF
 
           cat conf/local.conf
@@ -167,7 +176,25 @@ jobs:
           date
           df -h /
 
+          START_TIME=$(date +%s)
+
           bitbake core-image-base 2>&1 | tee "$HOME/yocto-build.log"
+
+          END_TIME=$(date +%s)
+
+          DURATION=$((END_TIME - START_TIME))
+
+          mkdir -p "$GITHUB_WORKSPACE/build-reports"
+
+          {
+            echo "Build duration in seconds: $DURATION"
+
+            printf "Build duration: %02dh %02dm %02ds\n" \
+              "$((DURATION / 3600))" \
+              "$((DURATION % 3600 / 60))" \
+              "$((DURATION % 60))"
+
+          } | tee "$GITHUB_WORKSPACE/build-reports/build-duration.txt"
 
           echo "===== Yocto Build Completed ====="
           date
@@ -267,11 +294,14 @@ jobs:
             "$HOME/yocto-build.log" \
             > "$REPORT/build-summary.txt"
 
+          echo "===== Build Summary ====="
+          cat "$REPORT/build-summary.txt"
+
           echo "===== Collected Reports ====="
           ls -lh "$REPORT"
 
       - name: Upload Build Reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Yocto-Build-Reports
           path: build-reports/
@@ -280,7 +310,7 @@ jobs:
 
       - name: Upload Raspberry Pi Firmware
         if: ${{ inputs.upload_firmware }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RaspberryPi4-Yocto-Image
           path: firmware/
