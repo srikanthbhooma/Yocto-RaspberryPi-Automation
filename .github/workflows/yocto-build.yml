@@ -74,6 +74,29 @@ jobs:
         if: ${{ inputs.validate_only == false }}
         run: bash scripts/collect_reports.sh
 
+      - name: Execute Python Build and Firmware Validation
+        if: ${{ inputs.validate_only == false }}
+        run: |
+          set -euo pipefail
+
+          REPORT="build-reports/python-validation.txt"
+
+          echo "===== PYTHON AUTOMATION VALIDATION =====" | tee "$REPORT"
+
+          python3 automation/report_validator.py \
+              build-reports | tee -a "$REPORT"
+
+          python3 automation/build_analyzer.py \
+              build-reports/build-summary.txt | tee -a "$REPORT"
+
+          python3 automation/cache_analyzer.py \
+              build-reports/build-summary.txt | tee -a "$REPORT"
+
+          python3 automation/checksum_validator.py \
+              firmware/SHA256SUMS.txt | tee -a "$REPORT"
+
+          echo "All Python validations passed." | tee -a "$REPORT"
+
       - name: Upload Build Reports
         if: ${{ inputs.validate_only == false }}
         uses: actions/upload-artifact@v7
