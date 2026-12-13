@@ -7,242 +7,75 @@ on:
         description: "Validate Yocto configuration without compiling the image"
         type: boolean
         default: true
+
       upload_firmware:
         description: "Upload firmware after reviewing redistribution licenses"
         type: boolean
         default: false
+
+permissions:
+  contents: read
 
 jobs:
   yocto-build:
     runs-on: ubuntu-22.04
     timeout-minutes: 360
 
+    defaults:
+      run:
+        shell: bash
+
     steps:
-      - name: Check Initial Disk Space
-        run: df -h /
 
-      - name: Optimize Disk Space
+      - name: Checkout Automation Repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Verify Bash Script Syntax
         run: |
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/.ghcup
-          sudo apt-get clean
-          df -h /
+          for script in scripts/*.sh
+          do
+              bash -n "$script"
+              echo "PASS: $script"
+          done
 
-      - name: Install Yocto Dependencies
+      - name: Check Build Environment
+        run: bash scripts/check_environment.sh
+
+      - name: Setup Yocto Environment
+        run: bash scripts/setup_environment.sh
+
+      - name: Verify WebSockets Compatibility
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            gawk wget git diffstat unzip texinfo \
-            gcc build-essential chrpath socat cpio \
-            python3 python3-pip python3-pexpect \
-            xz-utils debianutils iputils-ping \
-            python3-git python3-jinja2 python3-subunit \
-            zstd liblz4-tool file locales libacl1 lz4 \
-            bzip2
-          sudo locale-gen en_US.UTF-8
+          python3 -c 'import websockets; print(websockets.__version__); assert websockets.__version__ == "13.1"'
 
-      - name: Install Compatible WebSockets
-        run: |
-          /usr/bin/python3 -m pip install --user "websockets==13.1"
-          python3 -c 'import inspect, sys, websockets; print(sys.executable); print(websockets.__version__); print(websockets.__file__); assert websockets.__version__ == "13.1"; assert "open_timeout" in inspect.signature(websockets.connect).parameters'
+      - name: Download Yocto Sources
+        run: bash scripts/download_sources.sh
 
-      - name: Verify Build Environment
-        run: |
-          gcc --version
-          python3 --version
-          make --version
-          locale -a
-          df -h /
-
-      - name: Clone Poky Repository
-        run: |
-          mkdir -p "$HOME/yocto_rpi"
-          cd "$HOME/yocto_rpi"
-          git clone --depth 1 -b scarthgap https://git.yoctoproject.org/poky
-
-      - name: Clone Raspberry Pi BSP Layer
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          git clone --depth 1 -b scarthgap https://git.yoctoproject.org/meta-raspberrypi
-
-      - name: Clone OpenEmbedded Layers
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          git clone --depth 1 -b scarthgap https://git.openembedded.org/meta-openembedded
-
-      - name: Verify Downloaded Sources
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          git branch --show-current
-          git rev-parse HEAD
-          git -C meta-raspberrypi branch --show-current
-          git -C meta-raspberrypi rev-parse HEAD
-          git -C meta-openembedded branch --show-current
-          git -C meta-openembedded rev-parse HEAD
-          du -sh "$HOME/yocto_rpi"
-          df -h /
-
-      - name: Initialize Yocto Build Environment
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          source oe-init-build-env build
-          pwd
-          ls -lh conf/
-          bitbake --version
-
-      - name: Configure Yocto Layers
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          source oe-init-build-env build
-          bitbake-layers add-layer ../meta-raspberrypi
-          bitbake-layers add-layer ../meta-openembedded/meta-oe
-          bitbake-layers add-layer ../meta-openembedded/meta-python
-          bitbake-layers add-layer ../meta-openembedded/meta-multimedia
-          bitbake-layers add-layer ../meta-openembedded/meta-networking
-          bitbake-layers show-layers
-          cat conf/bblayers.conf
-
-      - name: Configure Raspberry Pi 4
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          source oe-init-build-env build
-          cat >> conf/local.conf <<'EOF'
-
-          # Raspberry Pi Configuration
-          MACHINE = "raspberrypi4"
-          DISTRO = "poky"
-          ENABLE_UART = "1"
-          EXTRA_IMAGE_FEATURES += "debug-tweaks ssh-server-openssh"
-          IMAGE_FSTYPES = "wic.bz2 wic.bmap"
-          BB_NUMBER_THREADS = "4"
-          PARALLEL_MAKE = "-j 4"
-          LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
-          INHERIT += "rm_work"
-
-          # Cache Directory Configuration
-          DL_DIR = "${TOPDIR}/downloads"
-          SSTATE_DIR = "${TOPDIR}/sstate-cache"
-
-          # Official Yocto Shared-State Mirror
-          SSTATE_MIRRORS = "file://.* https://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
-          BB_HASHSERVE = "auto"
-          BB_SIGNATURE_HANDLER = "OEEquivHash"
-          BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"
-
-          EOF
-          cat conf/local.conf
-
-      - name: Validate Yocto Configuration
-        timeout-minutes: 15
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          source oe-init-build-env build
-          python3 -c 'import websockets; print(websockets.__version__, websockets.__file__); assert websockets.__version__ == "13.1"'
-          bitbake -p
-          echo "Configuration parsing completed successfully"
+      - name: Configure and Validate Yocto
+        run: bash scripts/configure_yocto.sh
 
       - name: Validation Only Result
         if: ${{ inputs.validate_only }}
-        run: echo "Validation passed. Full image compilation intentionally skipped."
+        run: |
+          echo "Configuration validation passed."
+          echo "Full image compilation intentionally skipped."
 
       - name: Build Raspberry Pi Linux Image
-        if: ${{ !inputs.validate_only }}
-        shell: bash
-        run: |
-          cd "$HOME/yocto_rpi/poky"
-          source oe-init-build-env build
-          echo "===== Starting Yocto Build ====="
-          date
-          df -h /
-          START_TIME=$(date +%s)
-          bitbake core-image-base 2>&1 | tee "$HOME/yocto-build.log"
-          END_TIME=$(date +%s)
-          DURATION=$((END_TIME - START_TIME))
-          mkdir -p "$GITHUB_WORKSPACE/build-reports"
-          {
-            echo "Build duration in seconds: $DURATION"
-            printf "Build duration: %02dh %02dm %02ds\n" \
-              "$((DURATION / 3600))" \
-              "$((DURATION % 3600 / 60))" \
-              "$((DURATION % 60))"
-          } | tee "$GITHUB_WORKSPACE/build-reports/build-duration.txt"
-          echo "===== Yocto Build Completed ====="
-          date
-          df -h /
+        if: ${{ inputs.validate_only == false }}
+        run: bash scripts/build_image.sh
 
       - name: Validate Generated Firmware
-        if: ${{ !inputs.validate_only }}
-        shell: bash
-        run: |
-          cd "$HOME/yocto_rpi/poky/build/tmp/deploy/images/raspberrypi4"
-          ls -lh
-          shopt -s nullglob
-          images=(core-image-base-*.wic.bz2)
-          if [ "${#images[@]}" -eq 0 ]; then
-            echo "ERROR: Firmware image not found"
-            exit 1
-          fi
-          mkdir -p "$GITHUB_WORKSPACE/firmware"
-          for image in "${images[@]}"; do
-            if [ -L "$image" ]; then
-              continue
-            fi
-            bmap="${image%.bz2}.bmap"
-            test -s "$image"
-            test -s "$bmap"
-            bzip2 -t "$image"
-            cp "$image" "$bmap" "$GITHUB_WORKSPACE/firmware/"
-          done
-          cd "$GITHUB_WORKSPACE/firmware"
-          sha256sum *.wic.bz2 *.wic.bmap > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -lh
-          echo "Firmware validation completed successfully"
-
-      - name: Measure Yocto Cache Sizes
-        if: ${{ !inputs.validate_only }}
-        run: |
-          cd "$HOME/yocto_rpi/poky/build"
-          mkdir -p "$GITHUB_WORKSPACE/build-reports"
-          {
-            echo "===== Downloads Size ====="
-            du -sh downloads
-            echo "===== Sstate Cache Size ====="
-            du -sh sstate-cache
-            echo "===== Temporary Build Size ====="
-            du -sh tmp
-            echo "===== Cache Sizes in Bytes ====="
-            du -sb downloads sstate-cache
-            echo "===== Final Disk Space ====="
-            df -h /
-          } | tee "$GITHUB_WORKSPACE/build-reports/cache-size.txt"
+        if: ${{ inputs.validate_only == false }}
+        run: bash scripts/validate_firmware.sh
 
       - name: Collect Build Reports
-        if: ${{ !inputs.validate_only }}
-        run: |
-          POKY="$HOME/yocto_rpi/poky"
-          REPORT="$GITHUB_WORKSPACE/build-reports"
-          mkdir -p "$REPORT"
-          cp "$POKY/build/conf/local.conf" "$REPORT/"
-          cp "$POKY/build/conf/bblayers.conf" "$REPORT/"
-          cp "$GITHUB_WORKSPACE/firmware/SHA256SUMS.txt" "$REPORT/"
-          {
-            echo "===== Poky ====="
-            git -C "$POKY" rev-parse HEAD
-            echo "===== Raspberry Pi BSP ====="
-            git -C "$POKY/meta-raspberrypi" rev-parse HEAD
-            echo "===== OpenEmbedded ====="
-            git -C "$POKY/meta-openembedded" rev-parse HEAD
-          } > "$REPORT/source-versions.txt"
-          grep -E 'Sstate summary|Tasks Summary|^WARNING:|^Summary:' \
-            "$HOME/yocto-build.log" > "$REPORT/build-summary.txt"
-          cat "$REPORT/build-summary.txt"
-          ls -lh "$REPORT"
+        if: ${{ inputs.validate_only == false }}
+        run: bash scripts/collect_reports.sh
 
       - name: Upload Build Reports
-        if: ${{ !inputs.validate_only }}
+        if: ${{ inputs.validate_only == false }}
         uses: actions/upload-artifact@v7
         with:
           name: Yocto-Build-Reports
@@ -251,7 +84,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Raspberry Pi Firmware
-        if: ${{ !inputs.validate_only && inputs.upload_firmware }}
+        if: ${{ inputs.validate_only == false && inputs.upload_firmware }}
         uses: actions/upload-artifact@v7
         with:
           name: RaspberryPi4-Yocto-Image
