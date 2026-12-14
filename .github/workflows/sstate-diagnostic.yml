@@ -26,6 +26,18 @@ jobs:
       - name: Configure Yocto
         run: bash scripts/configure_yocto.sh
 
+      - name: Configure Alternative CDN Mirror
+        run: |
+          CONFIG="$HOME/yocto_rpi/poky/build/conf/raspberrypi4-build.conf"
+
+          sed -i \
+            's|https://sstate.yoctoproject.org/all/PATH|https://cdn.jsdelivr.net/yocto/sstate/all/PATH|' \
+            "$CONFIG"
+
+          echo "===== ALTERNATIVE MIRROR CONFIGURATION ====="
+
+          grep '^SSTATE_MIRRORS' "$CONFIG"
+
       - name: Test Mirror Connectivity
         run: |
           curl -IL --connect-timeout 10 \
@@ -75,7 +87,7 @@ jobs:
           echo "===== MIRROR DIAGNOSTICS ====="
 
           grep -iE \
-            'sstate.yoctoproject.org|403|404|forbidden|checkstatus|hashserv|Sstate summary|ERROR:' \
+            'cdn.jsdelivr.net|sstate.yoctoproject.org|403|404|forbidden|checkstatus|hashserv|Sstate summary|ERROR:' \
             "$HOME/sstate-diagnostic.log" \
             | sed -n '1,100p'
 
