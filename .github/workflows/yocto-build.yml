@@ -1,23 +1,26 @@
+
 name: Yocto Raspberry Pi Build
 
 on:
   workflow_dispatch:
     inputs:
       validate_only:
-        description: "Validate Yocto configuration without compiling the image"
+        description: "Validate configuration without compiling the image"
         type: boolean
         default: true
-
-      upload_firmware:
-        description: "Upload firmware after reviewing redistribution licenses"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: yocto-raspberrypi-build
+  cancel-in-progress: false
+
 jobs:
   yocto-build:
+
+    if: github.ref == 'refs/heads/main'
+
     runs-on: ubuntu-22.04
     timeout-minutes: 360
 
@@ -39,6 +42,21 @@ jobs:
               bash -n "$script"
               echo "PASS: $script"
           done
+
+      - name: Verify Private Transfer Configuration
+        if: ${{ inputs.validate_only == false }}
+        env:
+          TS_AUTH_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          RECEIVER_IP: ${{ secrets.TAILSCALE_RECEIVER_IP }}
+          TRANSFER_TOKEN: ${{ secrets.FIRMWARE_TRANSFER_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          : "${TS_AUTH_KEY:?Missing Tailscale authentication key}"
+          : "${RECEIVER_IP:?Missing receiver IP}"
+          : "${TRANSFER_TOKEN:?Missing firmware transfer token}"
+
+          echo "Required transfer secrets are configured."
 
       - name: Check Build Environment
         run: bash scripts/check_environment.sh
@@ -71,6 +89,7 @@ jobs:
         run: bash scripts/validate_firmware.sh
 
       - name: Collect Build Reports
+        id: collect_reports
         if: ${{ inputs.validate_only == false }}
         run: bash scripts/collect_reports.sh
 
@@ -97,23 +116,49 @@ jobs:
 
           echo "All Python validations passed." | tee -a "$REPORT"
 
-      - name: Upload Build Reports
+      - name: Install Tailscale
         if: ${{ inputs.validate_only == false }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo systemctl enable --now tailscaled
+
+      - name: Connect to Private Network
+        if: ${{ inputs.validate_only == false }}
+        env:
+          TS_AUTH_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          sudo tailscale up \
+              --auth-key="$TS_AUTH_KEY" \
+              --hostname="yocto-ci-${GITHUB_RUN_ID}" \
+              --accept-dns=false \
+              --accept-routes=false \
+              --shields-up \
+              --timeout=60s
+
+          echo "Tailscale connection established"
+
+      - name: Transfer Firmware to Laptop
+        if: ${{ inputs.validate_only == false }}
+        env:
+          RECEIVER_IP: ${{ secrets.TAILSCALE_RECEIVER_IP }}
+          TRANSFER_TOKEN: ${{ secrets.FIRMWARE_TRANSFER_TOKEN }}
+        run: |
+          bash scripts/transfer_firmware.sh
+
+      - name: Disconnect Tailscale
+        if: ${{ always() && inputs.validate_only == false }}
+        run: |
+          if command -v tailscale >/dev/null; then
+              sudo tailscale logout
+          fi
+
+      - name: Upload Build Reports
+        if: ${{ !cancelled() && inputs.validate_only == false && steps.collect_reports.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: Yocto-Build-Reports
           path: build-reports/
           retention-days: 30
-          if-no-files-found: error
-
-      - name: Upload Raspberry Pi Firmware
-        if: ${{ inputs.validate_only == false && inputs.upload_firmware }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: RaspberryPi4-Yocto-Image
-          path: firmware/
-          retention-days: 7
-          compression-level: 0
           if-no-files-found: error
 
       - name: Final Disk Space Check
