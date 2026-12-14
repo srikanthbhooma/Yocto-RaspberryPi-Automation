@@ -1,0 +1,91 @@
+name: Yocto Sstate Diagnostic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sstate-diagnostic:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Yocto Environment
+        run: bash scripts/setup_environment.sh
+
+      - name: Download Yocto Sources
+        run: bash scripts/download_sources.sh
+
+      - name: Configure Yocto
+        run: bash scripts/configure_yocto.sh
+
+      - name: Test Mirror Connectivity
+        run: |
+          curl -IL --connect-timeout 10 \
+            --max-time 30 \
+            https://sstate.yoctoproject.org/all/ || true
+
+          curl -I --connect-timeout 10 \
+            --max-time 30 \
+            https://hashserv.yoctoproject.org/ || true
+
+      - name: Test Hash Server WebSocket
+        run: |
+          python3 - <<'PY'
+          from websockets.sync.client import connect
+
+          try:
+              with connect(
+                  "wss://hashserv.yoctoproject.org/ws",
+                  open_timeout=15
+              ):
+                  print("WebSocket handshake: PASS")
+          except Exception as error:
+              print("WebSocket handshake: FAIL")
+              print(error)
+          PY
+
+      - name: Diagnose Sstate Cache
+        run: |
+          cd "$HOME/yocto_rpi/poky"
+          source oe-init-build-env build
+
+          echo "===== EFFECTIVE CONFIGURATION ====="
+
+          bitbake -e zlib-native | grep -E \
+            '^(MACHINE|DISTRO|SSTATE_MIRRORS|SSTATE_DIR|BB_HASHSERVE|BB_HASHSERVE_UPSTREAM|BB_SIGNATURE_HANDLER|BB_NO_NETWORK)='
+
+          echo "===== SSTATE RESTORATION TEST ====="
+
+          result=0
+
+          timeout -k 30s 10m \
+            bitbake -DDD --setscene-only zlib-native \
+            > "$HOME/sstate-diagnostic.log" 2>&1 || result=$?
+
+          echo "BitBake exit status: $result"
+
+          echo "===== MIRROR DIAGNOSTICS ====="
+
+          grep -iE \
+            'sstate.yoctoproject.org|403|404|forbidden|checkstatus|hashserv|Sstate summary|ERROR:' \
+            "$HOME/sstate-diagnostic.log" \
+            | sed -n '1,100p'
+
+          echo "===== FINAL LOG ====="
+
+          tail -n 50 "$HOME/sstate-diagnostic.log"
+
+          echo "===== CACHE SUMMARY ====="
+
+          grep 'Sstate summary' \
+            "$HOME/sstate-diagnostic.log" || true
+
+          exit "$result"
