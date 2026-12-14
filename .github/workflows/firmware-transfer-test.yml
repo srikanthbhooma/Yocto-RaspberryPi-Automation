@@ -1,0 +1,75 @@
+name: Private Firmware Transfer Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transfer-test:
+
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo systemctl enable --now tailscaled
+
+      - name: Connect to Private Network
+        env:
+          TS_AUTH_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          sudo tailscale up \
+              --auth-key="$TS_AUTH_KEY" \
+              --hostname="yocto-ci-${GITHUB_RUN_ID}" \
+              --accept-dns=false \
+              --accept-routes=false \
+              --shields-up \
+              --timeout=60s
+
+          echo "Tailscale connection established"
+
+      - name: Create Sample File
+        run: |
+          printf 'Yocto GitHub private transfer test\n' \
+              > test-transfer.txt
+
+          sha256sum test-transfer.txt
+          wc -c test-transfer.txt
+
+      - name: Transfer Sample File to Laptop
+        env:
+          RECEIVER_IP: ${{ secrets.TAILSCALE_RECEIVER_IP }}
+          TRANSFER_TOKEN: ${{ secrets.FIRMWARE_TRANSFER_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          printf 'Authorization: Bearer %s\n' \
+              "$TRANSFER_TOKEN" | \
+          curl --noproxy '*' \
+              --fail-with-body \
+              --connect-timeout 10 \
+              --max-time 30 \
+              --retry 5 \
+              --retry-connrefused \
+              --retry-delay 5 \
+              --header @- \
+              --data-binary @test-transfer.txt \
+              "http://$RECEIVER_IP:8765/upload/test-transfer.txt"
+
+          echo "Private file transfer completed successfully"
+
+      - name: Disconnect Tailscale
+        if: always()
+        run: |
+          if command -v tailscale >/dev/null; then
+              sudo tailscale logout
+          fi
