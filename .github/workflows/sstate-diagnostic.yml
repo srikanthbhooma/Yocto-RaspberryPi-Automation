@@ -42,7 +42,7 @@ jobs:
         run: |
           curl -IL --connect-timeout 10 \
             --max-time 30 \
-            https://sstate.yoctoproject.org/all/ || true
+            https://cdn.jsdelivr.net/yocto/sstate/all/ || true
 
           curl -I --connect-timeout 10 \
             --max-time 30 \
