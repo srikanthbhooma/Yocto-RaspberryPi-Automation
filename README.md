@@ -1,143 +1,229 @@
 # Yocto Raspberry Pi Build and Test Automation
 
-## Project Overview
+An end-to-end Embedded Linux automation project that builds, validates and privately delivers a custom Yocto Linux image for Raspberry Pi 4 Model B using GitHub Actions, Bash and Python. The generated image was successfully flashed to a physical board and verified through Ethernet, Wi-Fi, SSH and Bluetooth tests.
 
-An automated Embedded Linux build and testing framework for Raspberry Pi 4 Model B using the Yocto Project, Bash scripting, Python Object-Oriented Programming, Pytest, and GitHub Actions.
+**Status:** Completed for the defined project scope — cloud build, automated validation, private firmware delivery and hardware bring-up.
 
-The project automates build environment preparation, source code downloading, target configuration, Linux image compilation, firmware integrity verification, build report analysis, and software testing.
+## Project objectives
 
-## Technologies Used
+- Offload resource-intensive Yocto compilation from a local laptop to GitHub-hosted Linux runners.
+- Make builds repeatable using version-controlled configuration and modular Bash scripts.
+- Automate firmware integrity checks, report collection, build analysis and software tests.
+- Deliver validated firmware privately without publishing the binary as a public GitHub artifact.
+- Verify the generated operating system on real Raspberry Pi hardware.
 
-- Yocto Project — Scarthgap 5.0 LTS
-- BitBake
-- Embedded Linux
-- Raspberry Pi 4 Model B
-- Bash scripting
-- Python OOP
-- Pytest
-- Pytest HTML
-- Git and GitHub
-- GitHub Actions CI/CD
-- SHA-256 firmware verification
+## System architecture
 
-## Target Configuration
+```mermaid
+flowchart TD
+    A["GitHub repository"] --> B["GitHub Actions: yocto-build.yml"]
+    B --> C["Ubuntu 22.04 runner"]
+    C --> D["Environment setup and source download"]
+    D --> E["Configure Yocto and parse recipes"]
+    E --> F{"Validation only?"}
+    F -->|Yes| G["Configuration validation complete"]
+    F -->|No| H["BitBake: core-image-base"]
+    H --> I["Bash firmware checks and build reports"]
+    I --> J["Python report, build, cache and checksum validation"]
+    J --> K["Private Tailscale transfer"]
+    J --> L["GitHub build-report artifact"]
+    K --> M["Local WSL firmware receiver"]
+    M --> N["Manual SD card flashing"]
+    N --> O["Raspberry Pi boot and runtime tests"]
+    A --> P["Python automation test workflow"]
+    P --> Q["Pytest and HTML test-report artifact"]
+```
+
+YAML orchestrates the pipeline, Bash executes system and build commands, BitBake constructs the embedded Linux image, and Python analyzes and validates outputs. The CI workflow tests automation changes; the manually triggered build workflow delivers firmware. SD card flashing and hardware verification are manual stages, not automated deployment.
+
+## Target and build configuration
 
 | Parameter | Configuration |
 |---|---|
-| Target board | Raspberry Pi 4 Model B |
-| Machine | raspberrypi4 |
+| Target hardware | Raspberry Pi 4 Model B |
+| Yocto release | Scarthgap (5.0 LTS) |
 | Distribution | Poky |
-| Image recipe | core-image-base |
-| Target architecture | ARM 32-bit |
-| Build environment | Ubuntu 22.04 |
-| Image format | wic.bz2 |
-| Block mapping format | wic.bmap |
+| Machine | `raspberrypi4` |
+| Target architecture | 32-bit ARM (armv7l) |
+| Image recipe | `core-image-base` |
+| Verified kernel | Linux 6.6.63-v7l |
+| Build runner | GitHub-hosted Ubuntu 22.04 |
+| Build parallelism | 4 BitBake threads; `make -j 4` |
+| Image output | `.wic.bz2` and `.wic.bmap` |
+| Network components | Ethernet, Wi-Fi, OpenSSH and BlueZ |
+| Configuration | [config/raspberrypi4-build.conf](config/raspberrypi4-build.conf) |
 
-## Project Features
+Yocto sources: Poky, meta-raspberrypi and meta-openembedded, all on the Scarthgap branch. Eight metadata layers were configured.
 
-- Automated cloud build environment preparation.
-- Automatic downloading of Poky, Raspberry Pi BSP, and OpenEmbedded layers.
-- Modular Raspberry Pi build configuration.
-- Seven reusable Bash automation scripts.
-- Validation-only workflow to avoid unnecessary compilation.
-- Automated Linux image compilation and build-duration measurement.
-- Shared-state mirror configuration.
-- Firmware integrity verification using SHA-256.
-- Automated build report collection.
-- Four Python OOP modules for report and firmware analysis.
-- 37 automated Pytest test cases.
-- Self-contained HTML test report generation.
-- Automatic Python testing through GitHub Actions.
+## Repository structure
 
-## Bash Automation Modules
+```text
+.github/workflows/   Build, environment, Python tests, transfer and cache diagnostics
+scripts/             Modular Bash automation
+config/              Raspberry Pi Yocto build configuration
+automation/          Python analyzers, validators and firmware receiver
+tests/               Pytest unit tests
+requirements.txt     Python testing dependencies
+README.md            Project documentation
+```
 
-| Script | Function |
+### Bash automation modules
+
+| Script | Responsibility |
 |---|---|
-| check_environment.sh | Verify build environment |
-| setup_environment.sh | Install dependencies and optimize cloud storage |
-| download_sources.sh | Download Yocto sources |
-| configure_yocto.sh | Configure target machine and layers |
-| build_image.sh | Compile Linux image and measure duration |
-| validate_firmware.sh | Verify firmware integrity |
-| collect_reports.sh | Collect build reports |
+| [check_environment.sh](scripts/check_environment.sh) | Check OS, CPU, memory and storage |
+| [setup_environment.sh](scripts/setup_environment.sh) | Install dependencies and optimize GitHub runner disk space |
+| [download_sources.sh](scripts/download_sources.sh) | Download Yocto and BSP source repositories |
+| [configure_yocto.sh](scripts/configure_yocto.sh) | Initialize BitBake, configure layers and validate recipes |
+| [build_image.sh](scripts/build_image.sh) | Compile the Linux image and measure build duration |
+| [validate_firmware.sh](scripts/validate_firmware.sh) | Verify image size, compression integrity and SHA-256 checksums |
+| [collect_reports.sh](scripts/collect_reports.sh) | Collect build configuration, source versions, summaries and cache statistics |
+| [transfer_firmware.sh](scripts/transfer_firmware.sh) | Verify and privately deliver firmware and checksum manifest |
 
-## Python Automation Modules
+### Python automation modules
 
-| Module | Function |
+| Module | Responsibility |
 |---|---|
-| report_validator.py | Validate required report files |
-| build_analyzer.py | Analyze build tasks, warnings and errors |
-| cache_analyzer.py | Calculate shared-state cache hit rates |
-| checksum_validator.py | Verify SHA-256 file integrity |
+| [report_validator.py](automation/report_validator.py) | Verify required reports exist and are nonempty |
+| [build_analyzer.py](automation/build_analyzer.py) | Analyze attempted/reused tasks, warnings, errors and build status |
+| [cache_analyzer.py](automation/cache_analyzer.py) | Analyze shared-state cache hits, misses and match rates |
+| [checksum_validator.py](automation/checksum_validator.py) | Validate SHA-256 checksums against firmware files |
+| [firmware_receiver.py](automation/firmware_receiver.py) | Receive authenticated uploads in chunks and verify incoming SHA-256 checksums |
 
-## Automated Testing
+## CI/CD execution
 
-The project contains 37 automated test cases covering positive and negative scenarios.
+### 1. Continuous integration
 
-| Test Suite | Test Cases | Result |
-|---|---:|---|
-| Report Validator | 7 | Passed |
-| Build Analyzer | 10 | Passed |
-| Cache Analyzer | 10 | Passed |
-| Checksum Validator | 10 | Passed |
-| Total | 37 | Passed |
+The Python automation test workflow verifies Bash and Python syntax, runs Pytest and uploads a self-contained HTML test report. Relevant repository changes can trigger it automatically.
 
-All 37 tests have passed on both local WSL and GitHub-hosted Linux runners.
+| Test suite | Passed |
+|---|---:|
+| Report validator | 7/7 |
+| Build analyzer | 10/10 |
+| Cache analyzer | 10/10 |
+| Checksum validator | 10/10 |
+| **Total** | **37/37** |
 
-## CI/CD Workflows
+All 37 unit tests passed locally in WSL and on GitHub Actions. These tests cover the four Python analysis/validation modules; firmware receiver integration and physical board tests were performed separately.
 
-### Yocto Raspberry Pi Build
+[View Python automation CI run](https://github.com/srikanthbhooma/Yocto-RaspberryPi-Automation/actions/runs/49139093514)
 
-Manually triggered workflow supporting configuration validation and full image compilation.
+### 2. Build and continuous delivery
 
-Validation-only mode is enabled by default.
+The [Yocto build workflow](.github/workflows/yocto-build.yml) is started manually from the repository's **Actions → Yocto Raspberry Pi Build → Run workflow** menu.
 
-### Python Automation Tests
+- `validate_only: true` (default): prepares the environment, downloads the sources and validates the configuration without compiling the image.
+- `validate_only: false`: performs the complete build, Bash and Python validation, report collection and private firmware delivery.
 
-Automatically triggered when relevant automation code, scripts, configuration files or test files are updated.
+The build workflow executes the scripts in sequence and stops normal downstream execution if a required step fails. Build reports are uploaded as GitHub Actions artifacts. Firmware is delivered through a private network rather than published as a public binary artifact.
 
-The workflow performs Bash syntax verification, Python syntax verification, automated testing and HTML report artifact generation.
+### Private firmware delivery
 
-## Running Tests Locally
+The GitHub runner connects to Tailscale and uses the transfer script to send the generated compressed WIC image, block map and checksum manifest to the local receiver. The receiver uses token authentication, 64 KiB chunks and SHA-256 validation, with a 512 MiB maximum image size.
 
-1. Create a virtual environment using `python3 -m venv .venv`.
-2. Activate it using `source .venv/bin/activate`.
-3. Install dependencies using `python -m pip install -r requirements.txt`.
-4. Execute tests using `python -m pytest -v`.
-5. Generate an HTML report using `python -m pytest -v --html=test-report.html --self-contained-html`.
+Required GitHub Actions repository secrets (values must never be committed):
 
-## Build Results
+- `TAILSCALE_AUTHKEY`
+- `TAILSCALE_RECEIVER_IP`
+- `FIRMWARE_TRANSFER_TOKEN`
 
-The original Yocto workflow successfully compiled the Raspberry Pi Linux image with 5,685 successful BitBake tasks.
+For a full build, keep the authorized Tailscale-connected laptop awake and start the receiver in WSL (after configuring the matching private token and the restricted network access):
 
-The modular workflow successfully parsed 2,845 recipes with zero configuration parsing errors.
+```bash
+python3 automation/firmware_receiver.py "$(tailscale ip -4)" firmware
+```
 
-Actual shared-state mirror performance and full compilation using the modular workflow remain to be verified.
+The receiver creates a firmware build directory under `/mnt/d/Yocto_Automation/firmware/`. Stop it after transfer and verification. This is a project-specific Windows/WSL storage path.
 
-## Firmware Distribution
+Integration tests confirmed a successful 80 MiB sample transfer, rejection of unauthorized uploads (HTTP 401), rejection of an incorrect checksum (HTTP 422), and preservation of the previously verified file.
 
-Firmware artifact uploads are disabled by default. Redistribution permissions must be reviewed before publishing firmware containing restricted-license components.
+## Run Python tests locally
 
-The debug-enabled image is intended for development and laboratory testing, not production deployment.
+From the repository root in a Linux or WSL terminal:
 
-## Project Status
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pytest -v --html=test-report.html --self-contained-html
+```
 
-- [x] Yocto image compilation
-- [x] GitHub Actions build automation
-- [x] Modular Bash scripting
-- [x] Cloud configuration validation
-- [x] Python OOP automation
-- [x] 37 automated test cases
-- [x] HTML report generation
-- [x] Python CI/CD integration
-- [ ] Final integrated modular image build
-- [ ] Shared-state cache performance verification
-- [ ] Actual firmware checksum verification using Python
-- [ ] Raspberry Pi 4 hardware boot and runtime testing
+Open the generated `test-report.html` in a browser. On WSL:
+
+```bash
+explorer.exe "$(wslpath -w "$PWD/test-report.html")"
+```
+
+## Verified build and delivery results
+
+Final integrated full build (build #15, before the CDN mirror change):
+
+| Metric | Observed result |
+|---|---:|
+| Configuration recipe parsing | 2,845 recipes; 0 errors |
+| BitBake tasks attempted | 5,685; all succeeded |
+| Compilation duration | 2 h 58 min 28 s |
+| Build warnings | 3 recoverable source-fetch warnings |
+| Build errors | 0 |
+| Download cache | 7.8 GiB (reported as 7.8G) |
+| Sstate cache | 3.5 GiB (reported as 3.5G) |
+| Compressed firmware | Approximately 68 MiB |
+| Private transfer | Image, block map and manifest received |
+| Firmware validation | Both firmware files passed SHA-256 and image compression check |
+
+Build reports contain the exact source revisions, configuration, duration, build summary, cache sizes and validation output.
+
+[View final integrated build run](https://github.com/srikanthbhooma/Yocto-RaspberryPi-Automation/actions/runs/49235892626)
+
+### Shared-state cache optimization
+
+The final full build had zero cache hits out of 2,629 requested shared-state objects. A separate diagnostic identified HTTP 403 responses from the original mirror and tested an alternative jsDelivr CDN mirror. The diagnostic successfully restored 12/12 requested objects for `zlib-native` using a setscene-only test. The CDN was then configured in the repository. A subsequent full-image build was not performed to measure the resulting time savings.
+
+## Raspberry Pi hardware verification
+
+The validated WIC image was decompressed and flashed to a microSD card using Raspberry Pi Imager on Windows. The Raspberry Pi successfully booted the generated Yocto image.
+
+| Test | Verified result |
+|---|---|
+| Board boot | PASS — Yocto/Poky login and Linux 6.6.63-v7l |
+| Storage | PASS — ext4 root filesystem mounted read/write |
+| Ethernet | PASS — 100 Mbps full duplex; direct static-IP link; 0% ping loss |
+| Wired SSH | PASS — remote shell from WSL |
+| Wi-Fi scanning and authentication | PASS — mobile hotspot, WPA2-PSK |
+| Wi-Fi DHCP, DNS and internet | PASS — acquired IP and reached gateway, public IP and domain |
+| Wireless SSH | PASS — remote shell from WSL over Wi-Fi |
+| Wi-Fi file transfer | PASS — 10 MiB SCP transfer, matching SHA-256 digest |
+| Network persistence | PASS — Ethernet and Wi-Fi verified after reboot |
+| Bluetooth | PASS — controller and firmware initialized, phone paired and bonded |
+| Bluetooth link | PASS — L2CAP echo test, 4/4 replies and 0% loss before and after reboot |
+
+Network persistence was configured on the running board using its SysVinit networking scripts and `/etc/network/interfaces`; these device-specific settings were not baked into the image.
+
+## Problems, debugging and solutions
+
+| Problem | Debugging method | Resolution / verified result |
+|---|---|---|
+| Invalid YAML or script syntax | Workflow logs and Bash syntax checks | Corrected workflow structure and modularized scripts |
+| Yocto WebSocket compatibility | Version check and hash-server errors | Installed and verified websockets 13.1 |
+| Restricted firmware license flag | BitBake dependency and license diagnostics | Accepted the required build license flag; public redistribution not assumed |
+| Source-fetch warnings | BitBake logs | Mirror fallback allowed the build to succeed |
+| No Sstate cache hits | Effective configuration, mirror HTTP and setscene diagnostics | CDN restored all 12 objects in the targeted test |
+| Python package installation blocked in Ubuntu | Externally managed environment error | Used an isolated virtual environment and installed requirements |
+| USB write failure in WSL | `dd` error, `dmesg` USB resets and I/O errors | Used native Windows Raspberry Pi Imager; image booted successfully |
+| No Ethernet connectivity | Carrier, speed, IP and ping checks | Reconnected cable and configured compatible static addresses |
+| Wi-Fi four-way handshake failure | `wpa_cli`, `iw`, debug logs and PSK comparison | Corrected derived PSK for the mobile hotspot; authentication completed |
+| Wi-Fi lost after reboot | Examined init system, network configuration and DHCP processes | Configured persistent supplicant and automatic networking; verified after reboot |
+| OBEX tools missing | Checked installed Bluetooth tools and services | Verified Bluetooth pairing and L2CAP connectivity instead; OBEX file transfer not implemented |
+
+## Project scope and limitations
+
+- Completed: cloud builds, automated software testing, Bash/Python validation, private firmware delivery, manual flashing and selected network/Bluetooth hardware verification.
+- Not part of the completed scope: UART protocol testing, additional USB/peripheral validation, audio, Bluetooth OBEX/PAN transfer, automated hardware deployment and Jenkins migration.
+- The office guest Wi-Fi failed authentication; Wi-Fi functionality was verified using a mobile hotspot instead.
+- The debug-enabled Poky reference image is for development and laboratory testing. Production use requires hardened authentication and image configuration. Private transfer does not establish redistribution rights for licensed firmware.
 
 ## Author
 
-Srikanth Bhooma
+**Srikanth Bhooma**
 
-Embedded Linux | Yocto | Python | Bash | CI/CD Automation# Yocto-RaspberryPi-Automation
-Automated Yocto Linux image build and validation for Raspberry Pi 4 using GitHub Actions, Bash and Python
+Embedded Linux · Yocto Project · Raspberry Pi · Bash · Python · GitHub Actions · CI/CD Automation
